@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Drone Mission Dashboard</title>
+
+    <!-- Leaflet CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+
+    <!-- Socket.IO -->
+    <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
+
+    <!-- Leaflet JS -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: #1a1a2e;
+            color: #eee;
+            overflow: hidden;
+        }
+
+        .container {
+            display: grid;
+            grid-template-columns: 1fr 350px;
+            grid-template-rows: 60px 1fr;
+            height: 100vh;
+        }
+
+        .header {
+            grid-column: 1 / -1;
+            background: #16213e;
+            padding: 15px 30px;
+            border-bottom: 3px solid #0f3460;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+
+        .header h1 {
+            font-size: 24px;
+            color: #00d4ff;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .status-badge {
+            padding: 5px 15px;
+            border-radius: 20px;
+            font-size: 12px;
+            font-weight: bold;
+            background: #28a745;
+            color: white;
+        }
+
+        .status-badge.searching {
+            background: #ffc107;
+        }
+
+        .status-badge.fire {
+            background: #dc3545;
+            animation: pulse 1s infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.6; }
+        }
+
+        #map {
+            grid-column: 1;
+            grid-row: 2;
+            height: 100%;
+        }
+
+        .sidebar {
+            grid-column: 2;
+            grid-row: 2;
+            background: #16213e;
+            border-left: 2px solid #0f3460;
+            overflow-y: auto;
+            padding: 20px;
+        }
+
+        .telemetry-panel {
+            background: #0f3460;
+            border-radius: 10px;
+            padding: 15px;
+            margin-bottom: 20px;
+        }
+
+        .telemetry-panel h3 {
+            color: #00d4ff;
+            margin-bottom: 15px;
+            font-size: 16px;
+            border-bottom: 2px solid #00d4ff;
+            padding-bottom: 5px;
+        }
+
+        .telemetry-item {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 10px;
+            font-size: 14px;
+        }
+
+        .telemetry-label {
+            color: #aaa;
+        }
+
+        .telemetry-value {
+            color: #fff;
+            font-weight: bold;
+        }
+
+        .events-panel {
+            background: #0f3460;
+            border-radius: 10px;
+            padding: 15px;
+            max-height: 400px;
+            overflow-y: auto;
+        }
+
+        .events-panel h3 {
+            color: #00d4ff;
+            margin-bottom: 15px;
+            font-size: 16px;
+            border-bottom: 2px solid #00d4ff;
+            padding-bottom: 5px;
+        }
+
+        .event-item {
+            background: #1a1a2e;
+            padding: 10px;
+            border-radius: 5px;
+            margin-bottom: 8px;
+            font-size: 13px;
+            border-left: 3px solid #00d4ff;
+        }
+
+        .event-item.fire {
+            border-left-color: #dc3545;
+            background: #2a1a1e;
+        }
+
+        .event-item.takeoff {
+            border-left-color: #28a745;
+        }
+
+        .event-item.waypoint {
+            border-left-color: #ffc107;
+        }
+
+        .event-time {
+            color: #888;
+            font-size: 11px;
+            margin-top: 5px;
+        }
+
+        /* Scrollbar styling */
+        .sidebar::-webkit-scrollbar,
+        .events-panel::-webkit-scrollbar {
+            width: 8px;
+        }
+
+        .sidebar::-webkit-scrollbar-track,
+        .events-panel::-webkit-scrollbar-track {
+            background: #1a1a2e;
+        }
+
+        .sidebar::-webkit-scrollbar-thumb,
+        .events-panel::-webkit-scrollbar-thumb {
+            background: #00d4ff;
+            border-radius: 4px;
+        }
+
+        .connection-status {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 14px;
+        }
+
+        .connection-dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            background: #28a745;
+            animation: blink 2s infinite;
+        }
+
+        @keyframes blink {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.3; }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>
+                <span>🚁</span>
+                Drone Mission Dashboard
+            </h1>
+            <div class="connection-status">
+                <div class="connection-dot"></div>
+                <span>Live</span>
+            </div>
+            <div id="statusBadge" class="status-badge">STANDBY</div>
+        </div>
+
+        <div id="map"></div>
+
+        <div class="sidebar">
+            <div class="telemetry-panel">
+                <h3>📊 Telemetry</h3>
+                <div class="telemetry-item">
+                    <span class="telemetry-label">Latitude:</span>
+                    <span class="telemetry-value" id="lat">--</span>
+                </div>
+                <div class="telemetry-item">
+                    <span class="telemetry-label">Longitude:</span>
+                    <span class="telemetry-value" id="lon">--</span>
+                </div>
+                <div class="telemetry-item">
+                    <span class="telemetry-label">Altitude:</span>
+                    <span class="telemetry-value" id="alt">--</span>
+                </div>
+                <div class="telemetry-item">
+                    <span class="telemetry-label">Status:</span>
+                    <span class="telemetry-value" id="status">--</span>
+                </div>
+                <div class="telemetry-item">
+                    <span class="telemetry-label">Waypoint:</span>
+                    <span class="telemetry-value" id="waypoint">--</span>
+                </div>
+                <div class="telemetry-item">
+                    <span class="telemetry-label">Distance:</span>
+                    <span class="telemetry-value" id="distance">--</span>
+                </div>
+            </div>
+
+            <div class="events-panel">
+                <h3>📋 Mission Events</h3>
+                <div id="eventsList"></div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Initialize map centered on search area
+        const map = L.map('map').setView([33.810281, -84.361800], 16);
+
+        // Add OpenStreetMap tiles
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '© OpenStreetMap contributors',
+            maxZoom: 19
+        }).addTo(map);
+
+        // Map markers and layers
+        let droneMarker = null;
+        let waypointMarkers = [];
+        let pathPolyline = null;
+        let fireMarker = null;
+        let searchArea = null;
+        let pathCoordinates = [];
+
+        // Custom drone icon
+        const droneIcon = L.divIcon({
+            className: 'drone-marker',
+            html: '<div style="font-size: 24px;">🚁</div>',
+            iconSize: [30, 30],
+            iconAnchor: [15, 15]
+        });
+
+        // Fire icon
+        const fireIcon = L.divIcon({
+            className: 'fire-marker',
+            html: '<div style="font-size: 30px;">🔥</div>',
+            iconSize: [35, 35],
+            iconAnchor: [17, 17]
+        });
+
+        // Draw search area rectangle
+        function drawSearchArea(startLat, startLon, widthM, lengthM) {
+            if (searchArea) {
+                map.removeLayer(searchArea);
+            }
+
+            const latOffset = lengthM / 111111.0;
+            const lonOffset = widthM / (111111.0 * Math.cos(startLat * Math.PI / 180));
+
+            const bounds = [
+                [startLat, startLon],
+                [startLat + latOffset, startLon + lonOffset]
+            ];
+
+            searchArea = L.rectangle(bounds, {
+                color: '#00d4ff',
+                weight: 2,
+                fillOpacity: 0.1
+            }).addTo(map);
+        }
+
+        // Draw search area (100m x 100m)
+        drawSearchArea(33.810281, -84.361800, 100, 100);
+
+        // Socket.IO connection
+        const socket = io();
+
+        socket.on('connect', () => {
+            console.log('Connected to dashboard server');
+        });
+
+        socket.on('initial_state', (data) => {
+            console.log('Received initial state:', data);
+            if (data.waypoints && data.waypoints.length > 0) {
+                updateWaypoints(data.waypoints);
+            }
+            if (data.telemetry && data.telemetry.lat) {
+                updateTelemetry(data.telemetry);
+            }
+            if (data.events) {
+                data.events.forEach(event => addEvent(event));
+            }
+            if (data.fire_location) {
+                showFire(data.fire_location.lat, data.fire_location.lon);
+            }
+        });
+
+        socket.on('telemetry_update', (data) => {
+            updateTelemetry(data);
+        });
+
+        socket.on('waypoints_update', (data) => {
+            updateWaypoints(data.waypoints);
+        });
+
+        socket.on('event_update', (data) => {
+            addEvent(data);
+        });
+
+        function updateTelemetry(data) {
+            // Update telemetry display
+            document.getElementById('lat').textContent = data.lat ? data.lat.toFixed(6) : '--';
+            document.getElementById('lon').textContent = data.lon ? data.lon.toFixed(6) : '--';
+            document.getElementById('alt').textContent = data.alt ? data.alt.toFixed(1) + 'm' : '--';
+            document.getElementById('status').textContent = data.status ? data.status.replace(/_/g, ' ').toUpperCase() : '--';
+            document.getElementById('waypoint').textContent = data.waypoint ? data.waypoint : '--';
+            document.getElementById('distance').textContent = data.distance_remaining ? data.distance_remaining.toFixed(1) + 'm' : '--';
+
+            // Update status badge
+            const badge = document.getElementById('statusBadge');
+            if (data.status) {
+                if (data.status.includes('fire')) {
+                    badge.textContent = '🔥 FIRE DETECTED';
+                    badge.className = 'status-badge fire';
+                } else if (data.status === 'navigating') {
+                    badge.textContent = '🔍 SEARCHING';
+                    badge.className = 'status-badge searching';
+                } else if (data.status === 'landing') {
+                    badge.textContent = '🏠 LANDING';
+                    badge.className = 'status-badge';
+                } else {
+                    badge.textContent = data.status.replace(/_/g, ' ').toUpperCase();
+                    badge.className = 'status-badge';
+                }
+            }
+
+            // Update drone marker
+            if (data.lat && data.lon) {
+                if (!droneMarker) {
+                    droneMarker = L.marker([data.lat, data.lon], { icon: droneIcon }).addTo(map);
+                } else {
+                    droneMarker.setLatLng([data.lat, data.lon]);
+                }
+
+                // Update path
+                pathCoordinates.push([data.lat, data.lon]);
+                if (pathPolyline) {
+                    pathPolyline.setLatLngs(pathCoordinates);
+                } else {
+                    pathPolyline = L.polyline(pathCoordinates, {
+                        color: '#00ff00',
+                        weight: 3,
+                        opacity: 0.7
+                    }).addTo(map);
+                }
+
+                // Center map on drone occasionally
+                if (pathCoordinates.length % 10 === 0) {
+                    map.panTo([data.lat, data.lon]);
+                }
+            }
+
+            // Show fire location if present
+            if (data.fire_lat && data.fire_lon) {
+                showFire(data.fire_lat, data.fire_lon);
+            }
+        }
+
+        function updateWaypoints(waypoints) {
+            // Clear existing waypoint markers
+            waypointMarkers.forEach(marker => map.removeLayer(marker));
+            waypointMarkers = [];
+
+            // Add new waypoint markers
+            waypoints.forEach((wp, index) => {
+                const marker = L.circleMarker([wp.lat, wp.lon], {
+                    radius: 5,
+                    fillColor: '#ffc107',
+                    color: '#fff',
+                    weight: 1,
+                    opacity: 1,
+                    fillOpacity: 0.6
+                }).addTo(map);
+
+                marker.bindPopup(`Waypoint ${index + 1}<br>Lat: ${wp.lat.toFixed(6)}<br>Lon: ${wp.lon.toFixed(6)}`);
+                waypointMarkers.push(marker);
+            });
+
+            // Draw planned path
+            if (waypoints.length > 0) {
+                const wpCoords = waypoints.map(wp => [wp.lat, wp.lon]);
+                L.polyline(wpCoords, {
+                    color: '#ffc107',
+                    weight: 2,
+                    opacity: 0.5,
+                    dashArray: '5, 10'
+                }).addTo(map);
+            }
+        }
+
+        function showFire(lat, lon) {
+            if (!fireMarker) {
+                fireMarker = L.marker([lat, lon], { icon: fireIcon }).addTo(map);
+                fireMarker.bindPopup(`<b>🔥 FIRE DETECTED</b><br>Lat: ${lat.toFixed(6)}<br>Lon: ${lon.toFixed(6)}`);
+
+                // Add pulsing circle around fire
+                L.circle([lat, lon], {
+                    radius: 10,
+                    color: '#ff0000',
+                    fillColor: '#ff0000',
+                    fillOpacity: 0.2,
+                    weight: 2
+                }).addTo(map);
+            }
+        }
+
+        function addEvent(event) {
+            const eventsList = document.getElementById('eventsList');
+            const eventDiv = document.createElement('div');
+            eventDiv.className = 'event-item';
+
+            // Add class based on event type
+            if (event.type && event.type.includes('fire')) {
+                eventDiv.classList.add('fire');
+            } else if (event.type === 'takeoff') {
+                eventDiv.classList.add('takeoff');
+            } else if (event.type === 'waypoint') {
+                eventDiv.classList.add('waypoint');
+            }
+
+            const time = new Date(event.timestamp).toLocaleTimeString();
+            eventDiv.innerHTML = `
+                <div><strong>${event.message}</strong></div>
+                <div class="event-time">${time}</div>
+            `;
+
+            // Insert at top
+            eventsList.insertBefore(eventDiv, eventsList.firstChild);
+
+            // Keep only last 20 events
+            while (eventsList.children.length > 20) {
+                eventsList.removeChild(eventsList.lastChild);
+            }
+        }
+    </script>
+</body>
+</html>
