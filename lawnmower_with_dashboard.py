@@ -128,6 +128,25 @@ def arm_and_takeoff(master, altitude):
     print("="*50)
     send_event("takeoff", "Starting arm and takeoff sequence")
 
+    # Wait for EKF to initialize
+    print("⏳ Waiting for EKF to initialize...")
+    while True:
+        msg = master.recv_match(type='EKF_STATUS_REPORT', blocking=True, timeout=5)
+        if msg:
+            if msg.flags & 0x01:  # EKF_ATTITUDE flag
+                print("✓ EKF ready!")
+                break
+        time.sleep(1)
+
+    # Wait for GPS fix
+    print("📡 Waiting for GPS fix...")
+    while True:
+        msg = master.recv_match(type='GPS_RAW_INT', blocking=True, timeout=5)
+        if msg and msg.fix_type >= 3:  # 3D fix or better
+            print(f"✓ GPS fix acquired (type: {msg.fix_type})")
+            break
+        time.sleep(1)
+
     # Disable arming checks for SITL
     print("⚙️  Disabling arming checks...")
     master.mav.param_set_send(
