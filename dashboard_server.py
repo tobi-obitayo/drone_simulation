@@ -12,6 +12,7 @@ latest_telemetry = {}
 waypoints = []
 events = []
 fire_location = None
+pending_command = None  # Store command from user to drone
 
 @app.route('/')
 def index():
@@ -76,6 +77,47 @@ def get_status():
         "events": events[-10:],  # Last 10 events
         "fire_location": fire_location
     })
+
+@app.route('/api/send_command', methods=['POST'])
+def send_command():
+    """Receive waypoint command from user (dashboard or API)"""
+    global pending_command
+    data = request.json
+
+    command_type = data.get("type")
+    if command_type == "goto":
+        lat = data.get("lat")
+        lon = data.get("lon")
+
+        if lat is None or lon is None:
+            return jsonify({"status": "error", "message": "Missing lat/lon"}), 400
+
+        pending_command = {
+            "type": "goto",
+            "lat": lat,
+            "lon": lon
+        }
+        print(f"📥 New waypoint command: ({lat:.6f}, {lon:.6f})")
+        return jsonify({"status": "ok", "message": "Command queued"})
+
+    elif command_type == "land":
+        pending_command = {"type": "land"}
+        print(f"📥 Land command received")
+        return jsonify({"status": "ok", "message": "Land command queued"})
+
+    return jsonify({"status": "error", "message": "Unknown command type"}), 400
+
+@app.route('/api/get_command', methods=['GET'])
+def get_command():
+    """Drone polls this endpoint to check for new commands"""
+    global pending_command
+
+    if pending_command:
+        command = pending_command
+        pending_command = None  # Clear after sending
+        return jsonify({"has_command": True, "command": command})
+    else:
+        return jsonify({"has_command": False})
 
 @socketio.on('connect')
 def handle_connect():
